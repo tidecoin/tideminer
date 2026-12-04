@@ -21,10 +21,18 @@ pub fn pin_current_thread(cpu: usize) -> bool {
 /// macOS has no hard affinity. Ask for the QoS class that favours the requested
 /// core type instead: user-interactive for performance cores, utility for
 /// efficiency cores (the scheduler keeps low QoS work off P-cores under load).
+///
+/// Utility is only a preference: with P cores idle, macOS runs utility threads
+/// there, so an E-only worker set (`efficiency_only`) would mine at P-core speed
+/// while reporting E cores (M1: 5.2 kH/s "efficiency" vs 0.74 kH/s on the real
+/// E cores). Background is the class macOS confines to E cores, at reduced E-core
+/// clocks; it is used only then, so mixed P+E mining keeps utility.
 #[cfg(target_os = "macos")]
-pub fn prefer_core_class(performance: bool) -> bool {
+pub fn prefer_core_class(performance: bool, efficiency_only: bool) -> bool {
     let class = if performance {
         libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE
+    } else if efficiency_only {
+        libc::qos_class_t::QOS_CLASS_BACKGROUND
     } else {
         libc::qos_class_t::QOS_CLASS_UTILITY
     };
