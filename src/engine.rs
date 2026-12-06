@@ -334,6 +334,14 @@ impl Engine {
             placements,
         };
         let has_cpu_workers = engine.placements.iter().any(|p| p.gpu.is_none());
+        // Every CPU worker on an E core (`--layout efficiency`): macOS then needs the
+        // stronger QoS class to keep them off idle P cores (see os::prefer_core_class).
+        let efficiency_only = has_cpu_workers
+            && engine
+                .placements
+                .iter()
+                .filter(|p| p.gpu.is_none())
+                .all(|p| p.kind == CoreKind::Efficiency);
         for (index, placement) in engine.placements.iter().cloned().enumerate() {
             let shared = shared.clone();
             let sink = sink.clone();
@@ -347,7 +355,7 @@ impl Engine {
                     .stack_size(256 * 1024)
                     .spawn(move || {
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            worker(index, &placement, nice, &shared, &sink)
+                            worker(index, &placement, efficiency_only, nice, &shared, &sink)
                         }))
                         .unwrap_or_else(|panic| {
                             let message = panic
@@ -471,6 +479,7 @@ impl Drop for Engine {
 fn worker(
     index: usize,
     placement: &Placement,
+    efficiency_only: bool,
     nice: Option<i32>,
     shared: &Shared,
     sink: &Sink,
@@ -483,7 +492,9 @@ fn worker(
         );
     }
     #[cfg(target_os = "macos")]
-    os::prefer_core_class(placement.kind != CoreKind::Efficiency);
+    os::prefer_core_class(placement.kind != CoreKind::Efficiency, efficiency_only);
+    #[cfg(not(target_os = "macos"))]
+    let _ = efficiency_only;
     #[cfg(any(unix, windows))]
     if let Some(nice) = nice {
         os::set_current_thread_nice(nice);
